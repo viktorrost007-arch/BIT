@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "run_shell",
-      "description": "Выполнить команду на сервере",
+      "description": "Выполнить команду на сервере. Используй только когда пользователь явно попросил об этом.",
       "parameters": {
         "type": "object",
         "required": ["command"],
@@ -17,7 +17,7 @@
     "type": "function",
     "function": {
       "name": "run_shell_on_laptop",
-      "description": "Выполнить команду на ноутбуке пользователя",
+      "description": "Выполнить команду на подключённом ноутбуке. Используй только когда пользователь явно попросил об этом.",
       "parameters": {
         "type": "object",
         "required": ["command"],

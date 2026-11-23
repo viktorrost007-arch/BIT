@@ -1,6 +1,7 @@
 #include "OllamaTestHeaders.h"
-
-const string VERSION = "1.0.3";
+#include <cerrno>
+#include <csignal>
+#include <sys/wait.h>
 
 using namespace std;
 using json = nlohmann::json;
@@ -14,8 +15,6 @@ bool sound_enabled = true;
 bool recording = false;
 bool is_thinking = false;
 bool textgreeting2_enabled = false;
-bool autohealing = false;
-bool first_time;
 bool allowcommand = false;
 
 
@@ -38,11 +37,10 @@ string greeting2 =
     "* UPDATE FROM LAST COMMIT WITH \033[33m/update-from-repo\033[0m . THIS WILL RUN update-from-repo.sh . This version is not production ready, I dont recommend to do this.\n"
     "* ALLOW EXECUTING COMMANDS WITHOUT ASKING WITH \033[33m/allow\033[0m, DISALLOW WITH \033[33m/disallow\033[0m.\n"
     "* PRESS ENTER TO START RECORDING, PRESS ENTER AGAIN TO STOP RECORDING AND SEND AUDIO TO BIT.\n"
-    "* FOR TOGGLE THE SOUND PLEASE USE \033[33m/sound-on OR sound-of\033[0m COMMAND.\n"
+    "* TO TOGGLE THE SOUND PLEASE USE \033[33m/sound-on OR /sound-off\033[0m.\n"
     "* FOR HELP PLEASE USE \033[33m/help\033[0m COMMAND.\n";
 
 string greeting3 = "* FOR HELP PLEASE USE \033[33m/help\033[0m COMMAND.\n";
-    string point = "  ██|";
 
 map<string, string> colors = {
     {"RED", "\033[31m"},
@@ -58,17 +56,13 @@ string textgreeting;
 
 vector<json> history;
 // request headers
-json tools = json::parse(ifstream("tools.json"));
+json tools;
 
 // string source = "192.168.20.4:11434";
 
 string syspromptfile = "prompt.txt";
 string sysprompt = readSysPrompt(syspromptfile);
 string filepath = "test.wav";
-
-int counter;
-    //
-FILE *rec = nullptr;
 
 map<string, string> settings;
 
@@ -88,30 +82,30 @@ map<string, string> settings;
 
 void update()
 {
-    
     cout << "Start updating." << endl;
-    system("sudo chmod +x update.sh");
-    cout << ".";
     system("clear");
     cout << "Updating..." << endl;
-    system("./update.sh");
+    int result = system("bash ./update.sh");
+    if (result != 0) {
+        cerr << "Update failed. BIT was not restarted." << endl;
+        return;
+    }
     myexit();
-    return;
 }
 
 void myexit()
 {
+    stopRec();
+    recording = false;
     uinput = "";
     cout << colors["RED"] << "Exiting." << colors["RESET"] << endl;
-    remove("test.wav");
+    remove(filepath.c_str());
     cout << ".";
-    remove("/tmp/say.txt");
-    cout << "." << endl;
-    //remove("log.txt");
     cout << "Done." << endl;
     cout << "Goodbye!" << endl;
-    // system("espeak-ng -v en \"Meet you later!\"");
-     say("Meet you later");
+    say("Meet you later");
+    remove("/tmp/say.txt");
+    remove("/tmp/answer.wav");
     system("clear");
     std::exit(0);
 }
@@ -148,13 +142,12 @@ void checkfirst_time()
 {
     ifstream file("settings.txt");
     if (!file.is_open()){
-        first_time = true;
         setup();
     }
 }
 
-void initialise(){
-    if(settings["server_in_use"]== "true") {
+void initialise() {
+    if (settings["server_in_use"] == "true") {
         sound_enabled = false;
     }
 }
@@ -191,6 +184,18 @@ void checkProperties() {
     if (!file1.is_open()) {
         cerr << colors["RED"] << "[-] CRITICAL: tools.json is missing! BIT cannot run without it." << colors["RESET"] << endl;
         critical_error = true;
+    } else {
+        try {
+            file1 >> tools;
+            if (!tools.is_array()) {
+                cerr << colors["RED"] << "[-] CRITICAL: tools.json must contain a JSON array." << colors["RESET"] << endl;
+                critical_error = true;
+            }
+        } catch (const json::parse_error& e) {
+            cerr << colors["RED"] << "[-] CRITICAL: tools.json is invalid: "
+                 << e.what() << colors["RESET"] << endl;
+            critical_error = true;
+        }
     }
 
     ifstream file2("prompt.txt");
@@ -237,12 +242,21 @@ void setup()
      cout << "Are you using our server? (" << colors["YELLOW"] << "(true/false)" << colors["RESET"] << endl;
      cin >> first_time_settings["server_in_use"];
     if (first_time_settings["server_in_use"]== "true"){
-        cout<< "Please type in the address of the server" << colors["YELLOW"] << "(for example ws://192.168.20.4:8080/agent)"<< colors ["RESET"];
+        cout << "Please type the server WebSocket address"
+             << colors["YELLOW"] << " (for example ws://192.168.20.4:8080/laptop)"
+             << colors["RESET"] << endl;
         cin >> first_time_settings["server_address"];
     }
 
-    cout << "Which art of LLM do you use? (" << colors["YELLOW"] << "ollama" << colors["RESET"] << " for Ollama server, " << colors["YELLOW"] << "openai" << colors["RESET"] << " for Deepseek/ChatGPT/Claude and others)" << endl;
-    cin >> first_time_settings["llm_type"];
+    while (true) {
+        cout << "Which LLM do you use? (" << colors["YELLOW"] << "ollama"
+             << colors["RESET"] << " or " << colors["YELLOW"] << "openai"
+             << colors["RESET"] << ")" << endl;
+        cin >> first_time_settings["llm_type"];
+        if (first_time_settings["llm_type"] == "ollama" ||
+            first_time_settings["llm_type"] == "openai") break;
+        cout << "Please enter ollama or openai." << endl;
+    }
 
     if (first_time_settings["llm_type"] == "openai")
     {
@@ -262,7 +276,7 @@ void setup()
     if (first_time_settings["llm_type"] == "ollama")
     {
         cout << endl
-             << "Where do I have to search your Ollama? (for example 192.168.20.4:11434)" << endl;
+             << "Where is your Ollama server? (for example http://192.168.20.4:11434)" << endl;
         cin >> first_time_settings["ollama_address"];
         cout << endl
              << "Which LLM model do you use in Ollama? (for example qwen2.5:7b)" << endl;
@@ -270,7 +284,7 @@ void setup()
     }
 
     cout << endl
-         << "Where do I have to search your Whisper.cpp? (for example http://192.168.20.4:10300/v1/audio/transcriptions)" << endl;
+         << "Where do I have to search your Whisper server? (for example http://192.168.20.4:10300/v1/audio/transcriptions)" << endl;
     cin >> first_time_settings["whisper_address"];
 
     cout << "Is this your first time using BIT? (y/n)" << endl;
@@ -294,9 +308,9 @@ void setup()
 
 
     
-    file << "#piper_model_path_ru\n./piper/ru_RU-ruslan-medium.onnx\n\n";
-    file << "#piper_model_path_de\n./piper/de_DE-thorsten-medium.onnx\n\n";
-    file << "#piper_model_path_en\n./piper/en_US-lessac-medium.onnx\n\n";
+    file << "#piper_model_path_ru\n./piper/ru.onnx\n\n";
+    file << "#piper_model_path_de\n./piper/de.onnx\n\n";
+    file << "#piper_model_path_en\n./piper/en.onnx\n\n";
     
     for (auto &[key, value] : first_time_settings)
     {
@@ -312,29 +326,38 @@ void setup()
     // if(first_time_settings["language"]== "EN")
     // file << "#piper_model \n " << first_time_settings["piper_model_path_en"] << "\n\n";
     
-    first_time = false;
-
-    
 }
 
-void startRec()
+pid_t recorder_pid = -1;
+
+bool startRec()
 {
-    rec = popen("arecord -f S16_LE -r 16000 -c 1 -t wav test.wav -q", "w");
+    recorder_pid = fork();
+    if (recorder_pid == 0) {
+        execlp("arecord", "arecord", "-q", "-f", "S16_LE", "-r", "16000",
+               "-c", "1", "-t", "wav", filepath.c_str(), static_cast<char*>(nullptr));
+        perror("arecord");
+        _exit(127);
+    }
+    if (recorder_pid == -1) {
+        perror("fork");
+        return false;
+    }
+    return true;
 }
 
 void stopRec()
 {
-    system("pkill -INT arecord");
-    if (rec)
-    {
-        pclose(rec);
-        rec = nullptr;
-    }
+    if (recorder_pid == -1) return;
+    if (kill(recorder_pid, SIGINT) == -1 && errno != ESRCH) perror("kill arecord");
+    int status;
+    while (waitpid(recorder_pid, &status, 0) == -1 && errno == EINTR) {}
+    recorder_pid = -1;
 }
 string getSay(const string& input) {
     size_t a = input.find("<say>");
     size_t b = input.find("</say>");
-    if (a == string::npos || b == string::npos) return input;
+    if (a == string::npos || b == string::npos || b < a + 5) return input;
     return input.substr(a + 5, b - a - 5);
 
  }
@@ -345,9 +368,10 @@ void say(const string& soutput){
 
     string text_to_say = getSay(soutput);
     if (piper_command.empty()) return; 
-    //cout << "DEBUG: " << piper_command << endl; // <-- временн
     ofstream("/tmp/say.txt") << text_to_say;
-    system(piper_command.c_str());
+    if (system(piper_command.c_str()) != 0) {
+        cerr << "Text-to-speech failed" << endl;
+    }
     } 
     
 }
@@ -366,6 +390,7 @@ void handleInput()
         if (uinput == "/setup"){
             setup();
             readSettings();
+            initialise();
         }
         if (uinput == "/reset"){
             reset();
@@ -391,9 +416,13 @@ void handleInput()
             // uinput = "executing commands without asking is not allowed now, please ask the user for allowing it, explain why you need it";
         }
         if (uinput == "/update-from-repo")
-        {   uinput = "";
-            system("chmod +x update-from-repo.sh");
-            system("./update-from-repo.sh");
+        {
+            uinput = "";
+            int result = system("bash ./update-from-repo.sh");
+            if (result != 0) {
+                cerr << "Update failed. BIT was not restarted." << endl;
+                continue;
+            }
             myexit();
             continue;
         }
@@ -428,7 +457,7 @@ void handleInput()
         {
             if (!recording)
             {
-                startRec();
+                if (!startRec()) continue;
                 recording = true;
                 cout << "rec...\n";
                 continue; // ← выходим, ничего больше не делаем
@@ -444,12 +473,12 @@ void handleInput()
                 // cout << "\r               " << flush << endl << endl;
                 recording = false;
 
-                string uinput = SendToWhisper();
-                cout << "you> " << uinput << "\n";
-                if (uinput.empty())
+                string recognized_text = SendToWhisper();
+                cout << "you> " << recognized_text << "\n";
+                if (recognized_text.empty())
                     continue;
 
-                history.push_back({{"role", "user"}, {"content", uinput}});
+                history.push_back({{"role", "user"}, {"content", recognized_text}});
                 tcflush(STDIN_FILENO, TCIFLUSH);
                 is_thinking = true;
                 while (SendToOllama() && !checkUserInput())
@@ -595,9 +624,13 @@ void trimHistory() {
 bool SendToOllama(){
 
     trimHistory();
-    // считываем параметры моделей (условие да: нет
+    uianswer = "[BIT error] The LLM request did not complete.";
 
     bool isOllama = (settings["llm_type"] == "ollama");
+    if (!isOllama && settings["llm_type"] != "openai") {
+        cerr << "Unknown llm_type in settings.txt" << endl;
+        return false;
+    }
 
     httplib::Result res;
 
@@ -605,7 +638,7 @@ bool SendToOllama(){
     string path = isOllama ? "/api/chat" : "/v1/chat/completions";
     string model = isOllama ? settings["ollama_model"] : settings["openai_model"];
 
-    string toolout ="";
+    string toolout = "";
 
     json request = {
         {"model", model},
@@ -614,32 +647,21 @@ bool SendToOllama(){
         {"messages", history}};
 
 
-   try{
-    httplib::Client cli(host);
-    cli.set_read_timeout(60, 0);
-    if (!isOllama) cli.set_bearer_token_auth(settings["llm_key"]);
-    
-    cout << "Thinking" << endl;
-    for (int i = 0; i < 3; i++)
-    {
-        cout << ".";
-        cout.flush();
-        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    try {
+        httplib::Client cli(host);
+        cli.set_read_timeout(60, 0);
+        if (!isOllama) cli.set_bearer_token_auth(settings["llm_key"]);
+        res = cli.Post(path, request.dump(), "application/json");
+    } catch (const std::exception& e) {
+        cerr << "LLM connection error: " << e.what() << endl;
+        return false;
     }
-
-    res = cli.Post(path, request.dump(), "application/json");
-   }
-  catch(const std::exception& e){
-    cerr << "Ошибка соединения: " << e.what();
-    return false;
-
-  }
 
     cout << " \r               " << flush;
 
     if (!res)
     {
-        cerr << "http error\n";
+        cerr << "LLM HTTP request failed\n";
         return false;
     }
 
@@ -662,13 +684,17 @@ bool SendToOllama(){
    
 
     try {
-        if (isOllama){ // парсим ответ в зависимости от типа LLM (Ollama или OpenAI)
-        msg = json::parse(res->body)["message"];
+        json response = json::parse(res->body);
+        if (isOllama) {
+            msg = response.at("message");
         } else {
-        msg = json::parse(res->body)["choices"][0]["message"];
+            msg = response.at("choices").at(0).at("message");
         }
-    } catch (const std::exception& e) {
-        // Если парсинг упал (например, пришел HTML), выводим ошибку
+        if (!msg.is_object()) {
+            cerr << "LLM response message is not an object" << endl;
+            return false;
+        }
+    } catch (const json::exception& e) {
         cerr << colors["RED"] << "JSON Parse Error: " << e.what() << "\n" << colors["RESET"];
         return false;
     }
@@ -683,9 +709,29 @@ bool SendToOllama(){
         for (auto &call : msg["tool_calls"])
         {
             string call_id = call.value("id", "");
+            if (!call.is_object() || !call.contains("function") ||
+                !call["function"].is_object() ||
+                !call["function"].contains("name") ||
+                !call["function"]["name"].is_string() ||
+                !call["function"].contains("arguments")) {
+                cerr << "Invalid tool call from LLM" << endl;
+                continue;
+            }
+
             string name = call["function"]["name"];
             json args = call["function"]["arguments"];
-            args = args.is_string() ? json::parse(args.get<string>()) : args;
+            if (args.is_string()) {
+                try {
+                    args = json::parse(args.get<string>());
+                } catch (const json::exception& e) {
+                    cerr << "Invalid tool arguments: " << e.what() << endl;
+                    continue;
+                }
+            }
+            if (!args.is_object()) {
+                cerr << "Tool arguments must be a JSON object" << endl;
+                continue;
+            }
 
             cout << colors["BLUE"] << "> TOOL" << " " << name << colors["RESET"] << endl;
             cout << "> " << args << endl;
@@ -734,6 +780,10 @@ bool SendToOllama(){
 
     } // message contains
 
+    if (!msg.contains("content") || !msg["content"].is_string()) {
+        cerr << "LLM response has no text content" << endl;
+        return false;
+    }
     uianswer = msg["content"];
 
     return false;
@@ -741,34 +791,58 @@ bool SendToOllama(){
 
 string SendToWhisper()
 {
-    // string cmd = "curl -s http://192.168.20.4:10300/v1/audio/transcriptions -F \"file=@test.wav\"";
-    string cmd = "curl -s " + settings["whisper_address"] + " -F \"file=@test.wav\"";
-    FILE *p = popen(cmd.c_str(), "r");
-    if (!p)
-        return "";
-
-    string out;
-    char buf[4096];
-    while (fgets(buf, sizeof(buf), p))
-        out += buf;
-    pclose(p);
-    if (out.empty()) {
-        cerr << colors["RED"] << "Whisper returned empty response. Is the server running?" << colors["RESET"] << endl;
+    string address = settings["whisper_address"];
+    size_t scheme_end = address.find("://");
+    if (scheme_end == string::npos) {
+        cerr << colors["RED"] << "Whisper address must start with http:// or https://"
+             << colors["RESET"] << endl;
         return "";
     }
-    try{
-    return json::parse(out).value("text", "");
-    }
-    catch(const std::exception& e) {
-       
-        cerr << colors["RED"] << "JSON Parse Error: " << e.what() << "\n" << colors["RESET"];
-        cout << "please restart the application";
+
+    size_t path_start = address.find('/', scheme_end + 3);
+    string host = path_start == string::npos ? address : address.substr(0, path_start);
+    string path = path_start == string::npos
+                      ? "/v1/audio/transcriptions"
+                      : address.substr(path_start);
+
+    ifstream audio_file(filepath, ios::binary);
+    if (!audio_file.is_open()) {
+        cerr << colors["RED"] << "Can't open recording: " << filepath
+             << colors["RESET"] << endl;
         return "";
-        
     }
 
-    }
+    try {
+        stringstream audio;
+        audio << audio_file.rdbuf();
+        httplib::Client cli(host);
+        cli.set_read_timeout(120, 0);
+        httplib::UploadFormDataItems form = {
+            {"file", audio.str(), "audio.wav", "audio/wav"}
+        };
+        auto response = cli.Post(path, form);
+        if (!response || response->status != 200) {
+            cerr << colors["RED"] << "Whisper request failed";
+            if (response) cerr << " (" << response->status << "): " << response->body;
+            cerr << colors["RESET"] << endl;
+            return "";
+        }
 
+        json result = json::parse(response->body);
+        if (result.is_object() && result.contains("text") &&
+            result["text"].is_string()) {
+            return result["text"];
+        }
+        cerr << "Whisper response has no text field" << endl;
+    } catch (const json::exception& e) {
+        cerr << colors["RED"] << "Invalid Whisper response: " << e.what()
+             << colors["RESET"] << endl;
+    } catch (const std::exception& e) {
+        cerr << colors["RED"] << "Whisper request failed: " << e.what()
+             << colors["RESET"] << endl;
+    }
+    return "";
+}
 
 
 
@@ -778,12 +852,13 @@ void readSettings()
 {
 
     string line, key;
+    settings.clear();
+    piper_command.clear();
     ifstream file("settings.txt");
     if (!file.is_open())
     {
         std::cerr << "CAN'T OPEN settings.txt" << endl;
         cout << "There are some sources missing. Start auto-healing?" << endl;
-        autohealing = true;
         cout << "Sorry, auto-healing not suppoorted in this version, please enter setup or create file settings.txt at yourself" << endl;
         cout << "Enter setup? y for yes, n for no" << endl;
         string i;
@@ -811,14 +886,33 @@ void readSettings()
         }
         settings[key] = line;
     }
-    if (settings["language"] == "RU"){
-          piper_command = "./piper/piper -m " + settings["piper_model_path_ru"] + " -f /tmp/answer.wav < /tmp/say.txt 2>/dev/null && aplay -q /tmp/answer.wav 2>/dev/null && rm /tmp/answer.wav";
-    }
-    if (settings["language"] == "DE"){
-          piper_command = "./piper/piper -m " + settings["piper_model_path_de"] + " -f /tmp/answer.wav < /tmp/say.txt 2>/dev/null && aplay -q /tmp/answer.wav 2>/dev/null && rm /tmp/answer.wav";
+    string model_path;
+    string speech_language;
+    if (settings["language"] == "RU") {
+        model_path = settings["piper_model_path_ru"];
+        speech_language = "ru";
+    } else if (settings["language"] == "DE") {
+        model_path = settings["piper_model_path_de"];
+        speech_language = "de";
+    } else if (settings["language"] == "EN") {
+        model_path = settings["piper_model_path_en"];
+        speech_language = "en";
     }
 
-   if (settings["language"] == "EN"){
-          piper_command = "./piper/piper -m " + settings["piper_model_path_en"] + " -f /tmp/answer.wav < /tmp/say.txt 2>/dev/null && aplay -q /tmp/answer.wav 2>/dev/null && rm /tmp/answer.wav";
+    if (speech_language.empty()) {
+        cerr << "Unknown language in settings.txt" << endl;
+        return;
+    }
+
+    ifstream piper("./piper/piper");
+    ifstream model(model_path);
+    if (piper.is_open() && model.is_open() &&
+        system("command -v aplay >/dev/null 2>&1") == 0) {
+        piper_command = "./piper/piper -m " + model_path +
+                        " -f /tmp/answer.wav < /tmp/say.txt 2>/dev/null && "
+                        "aplay -q /tmp/answer.wav 2>/dev/null && rm /tmp/answer.wav";
+    } else {
+        cerr << "Piper or voice model is missing. Using espeak-ng." << endl;
+        piper_command = "espeak-ng -v " + speech_language + " -f /tmp/say.txt";
     }
 }

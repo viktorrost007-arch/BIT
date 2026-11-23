@@ -4,21 +4,34 @@ services:
     container_name: bit-server
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "${BIT_BIND_IP:-0.0.0.0}:${SERVER_PORT:-8080}:${SERVER_PORT:-8080}"
     environment:
-      - OLLAMA_HOST=http://ollama:11434
-      - WHISPER_HOST=http://whisper:9000/v1/audio/transcriptions
-      - OLLAMA_MODEL=qwen2.5:7b
+      - OLLAMA_HOST=${OLLAMA_HOST:-http://ollama:11434}
+      - WHISPER_HOST=${WHISPER_HOST:-http://whisper:9000}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
+      - SERVER_PORT=${SERVER_PORT:-8080}
+      - BIT_WS_TOKEN=${BIT_WS_TOKEN:?Set BIT_WS_TOKEN in server/.env}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
-      - ollama
-      - whisper
+      ollama-init:
+        condition: service_completed_successfully
+      whisper:
+        condition: service_started
 
   ollama:
     image: ollama/ollama:latest
     container_name: ollama
     restart: unless-stopped
+    ports:
+      - "${AI_BIND_IP:-0.0.0.0}:${OLLAMA_PORT:-11434}:11434"
     volumes:
       - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "ps"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     deploy:
       resources:
         reservations:
@@ -31,13 +44,12 @@ services:
     image: curlimages/curl:latest
     container_name: ollama-init
     depends_on:
-      - ollama
+      ollama:
+        condition: service_healthy
     entrypoint: >
       sh -c "
-      echo 'Ждем Ollama...' &&
-      sleep 15 &&
       echo 'Качаем модель...' &&
-      curl -X POST http://ollama:11434/api/pull -d '{\"name\": \"qwen2.5:7b\"}' &&
+      curl --fail --silent --show-error -X POST http://ollama:11434/api/pull -d '{\"name\": \"${OLLAMA_MODEL:-qwen2.5:7b}\"}' &&
       exit 0
       "
 
@@ -45,8 +57,10 @@ services:
     image: onerahmet/openai-whisper-asr-webservice:latest-gpu
     container_name: whisper
     restart: unless-stopped
+    ports:
+      - "${AI_BIND_IP:-0.0.0.0}:${WHISPER_PORT:-9000}:9000"
     environment:
-      - ASR_MODEL=base
+      - ASR_MODEL=${ASR_MODEL:-base}
     deploy:
       resources:
         reservations:

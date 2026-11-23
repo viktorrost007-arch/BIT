@@ -3,23 +3,38 @@
 # #Искренне извиняюсь но такого опыта написания скриптов как у нейронки у меня нет поэтому дал ей тезисы что должно быть а потом лапками правил и добавлял по подобию
 
 #!/bin/bash
-set -e
+set -euo pipefail
 
 REPO="viktorrost007-arch/BIT"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$WORK_DIR"; rm -f -- "$SCRIPT_DIR/ollamatest.new"' EXIT
 echo "=== BIT AUTO-UPDATER ==="
 
 # 1. Проверка базовых зависимостей (на случай, если их нет)
 echo "[1/6] Checking system dependencies..."
-if ! command -v curl &> /dev/null; then
-    sudo apt-get update -y && sudo apt-get install -y curl
+MISSING_PACKAGES=()
+for package in curl g++ espeak-ng; do
+    if ! command -v "$package" >/dev/null 2>&1; then
+        MISSING_PACKAGES+=("$package")
+    fi
+done
+if ! command -v arecord >/dev/null 2>&1 || ! command -v aplay >/dev/null 2>&1; then
+    MISSING_PACKAGES+=(alsa-utils)
 fi
-if ! command -v g++ &> /dev/null; then
-    sudo apt-get update -y && sudo apt-get install -y g++
+if [ ! -f /usr/include/openssl/ssl.h ]; then
+    MISSING_PACKAGES+=(libssl-dev)
+fi
+if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
+    sudo apt-get update -y
+    sudo apt-get install -y "${MISSING_PACKAGES[@]}"
 fi
 
 # 2. Получаем информацию о последнем релизе
 echo "[2/6] Fetching latest release info..."
-TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" -o "$WORK_DIR/release.json"
+TAG=$(grep -m1 '"tag_name"' "$WORK_DIR/release.json" | sed -E 's/.*"([^"]+)".*/\1/' || true)
 
 if [ -z "$TAG" ]; then
     echo "Error: Could not find latest release on GitHub."
@@ -30,10 +45,14 @@ echo "Latest release found: $TAG"
 
 # 3. Скачиваем и распаковываем новый код
 echo "[3/6] Downloading source code for $TAG..."
-curl -fsSL "https://github.com/$REPO/archive/refs/tags/$TAG.tar.gz" -o repo_update.tar.gz
-tar -xzf repo_update.tar.gz
+curl -fsSL "https://github.com/$REPO/archive/refs/tags/$TAG.tar.gz" -o "$WORK_DIR/repo_update.tar.gz"
+tar -xzf "$WORK_DIR/repo_update.tar.gz" -C "$WORK_DIR"
 
-FOLDER="BIT-${TAG#v}"
+FOLDER="$WORK_DIR/BIT-${TAG#v}"
+if [ ! -d "$FOLDER" ]; then
+    echo "Error: Release archive folder was not found."
+    exit 1
+fi
 
 # 4. Обновляем файлы (НЕ трогаем settings.txt и prompt.txt)
 echo "[4/6] Updating source files..."
@@ -45,17 +64,14 @@ cp "$FOLDER"/*.json .
 if [ ! -f "settings.txt" ] && [ -f "$FOLDER/settings.txt" ]; then cp "$FOLDER/settings.txt" .; fi
 if [ ! -f "prompt.txt" ] && [ -f "$FOLDER/prompt.txt" ]; then cp "$FOLDER/prompt.txt" .; fi
 
-# Убираем скачанный архив и распакованную папку
-rm -rf "$FOLDER" repo_update.tar.gz
-
 # 5. Проверяем Piper (если нет — качаем)
 echo "[5/6] Checking Piper TTS and voice models..."
 mkdir -p piper
 if [ ! -f "piper/piper" ]; then
     echo "Piper not found. Downloading..."
-    curl -fL -o piper.tar.gz https://github.com/rhasspy/piper/releases/latest/download/piper_linux_x86_64.tar.gz
-    tar -xzf piper.tar.gz
-    rm piper.tar.gz
+    curl -fL -o "$WORK_DIR/piper.tar.gz" https://github.com/rhasspy/piper/releases/latest/download/piper_linux_x86_64.tar.gz
+    tar -xzf "$WORK_DIR/piper.tar.gz" -C "$WORK_DIR"
+    cp -a "$WORK_DIR/piper/." piper/
     chmod +x piper/piper
 fi
 
@@ -76,14 +92,14 @@ fi
 # 6. Компиляция и замена бинарника
 echo "[6/6] Compiling BIT..."
 # Собираем все .cpp файлы в папке
-g++ -std=c++17 -O2 -pthread *.cpp -o ollamatest.new
+g++ -std=c++17 -DCPPHTTPLIB_OPENSSL_SUPPORT -O2 -pthread *.cpp -lssl -lcrypto -o ollamatest.new
 
-# Бэкап старого бинарника и замена
+# Бэкап старого бинарника и безопасная замена
 if [ -f "ollamatest" ]; then
-    mv ollamatest ollamatest.bak
+    cp -p ollamatest ollamatest.bak
 fi
-mv ollamatest.new ollamatest
-chmod +x ollamatest
+chmod +x ollamatest.new
+mv -f ollamatest.new ollamatest
 
 echo "========================================="
 echo "   UPDATE COMPLETED SUCCESSFULLY ($TAG)  "

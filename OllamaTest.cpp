@@ -17,6 +17,7 @@ int main() {
     textgreeting2_enabled = false;
   }
   readSettings();
+  initialise();
   
   
   textgreeting = settings["greeting"];

@@ -1,31 +1,57 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 REPO="viktorrost007-arch/BIT"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$WORK_DIR"; rm -f -- "$SCRIPT_DIR/ollamatest.new"' EXIT
 echo "=== BIT UPDATER (MAIN COMMIT) ==="
 
 # 1. Зависимости и WSL-фикс
-echo "[1/6] Installing system dependencies..."
-sudo apt-get update -y
-sudo apt-get install -y g++ curl alsa-utils espeak-ng
+echo "[1/6] Checking system dependencies..."
+MISSING_PACKAGES=()
+for package in g++ curl espeak-ng; do
+    if ! command -v "$package" >/dev/null 2>&1; then
+        MISSING_PACKAGES+=("$package")
+    fi
+done
+if ! command -v arecord >/dev/null 2>&1 || ! command -v aplay >/dev/null 2>&1; then
+    MISSING_PACKAGES+=(alsa-utils)
+fi
+if [ ! -f /usr/include/openssl/ssl.h ]; then
+    MISSING_PACKAGES+=(libssl-dev)
+fi
+if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
+    sudo apt-get update -y
+    sudo apt-get install -y "${MISSING_PACKAGES[@]}"
+fi
 
 if grep -qi microsoft /proc/version; then
-    echo "WSL detected. Installing PulseAudio..."
-    sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins
-    echo "pcm.!default { type pulse } ctl.!default { type pulse }" > ~/.asoundrc
+    if ! command -v pulseaudio >/dev/null 2>&1; then
+        echo "WSL detected. Installing PulseAudio..."
+        sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins
+    fi
+    if [ ! -f "$HOME/.asoundrc" ]; then
+        echo "pcm.!default { type pulse } ctl.!default { type pulse }" > "$HOME/.asoundrc"
+    fi
 fi
 
 # 2. Скачивание исходников из main
 echo "[2/6] Downloading latest source from main..."
-curl -fsSL "https://github.com/$REPO/archive/refs/heads/main.tar.gz" -o repo.tar.gz
-tar -xzf repo.tar.gz
+curl -fsSL "https://github.com/$REPO/archive/refs/heads/main.tar.gz" -o "$WORK_DIR/repo.tar.gz"
+tar -xzf "$WORK_DIR/repo.tar.gz" -C "$WORK_DIR"
 
-cp BIT-main/*.cpp .
-cp BIT-main/*.h .
-cp BIT-main/*.json .
-if [ ! -f "settings.txt" ] && [ -f "BIT-main/settings.txt" ]; then cp BIT-main/settings.txt .; fi
-if [ ! -f "prompt.txt" ] && [ -f "BIT-main/prompt.txt" ]; then cp BIT-main/prompt.txt .; fi
-rm -rf BIT-main repo.tar.gz
+SOURCE_DIR="$WORK_DIR/BIT-main"
+if [ ! -d "$SOURCE_DIR" ]; then
+    echo "Error: Source archive folder was not found."
+    exit 1
+fi
+cp "$SOURCE_DIR"/*.cpp .
+cp "$SOURCE_DIR"/*.h .
+cp "$SOURCE_DIR"/*.json .
+if [ ! -f "settings.txt" ] && [ -f "$SOURCE_DIR/settings.txt" ]; then cp "$SOURCE_DIR/settings.txt" .; fi
+if [ ! -f "prompt.txt" ] && [ -f "$SOURCE_DIR/prompt.txt" ]; then cp "$SOURCE_DIR/prompt.txt" .; fi
 
 # 3. Библиотеки C++
 echo "[3/6] Checking C++ libraries..."
@@ -36,9 +62,9 @@ if [ ! -f "httplib.h" ]; then curl -fsSL -o httplib.h https://raw.githubusercont
 echo "[4/6] Checking Piper TTS..."
 mkdir -p piper
 if [ ! -f "piper/piper" ]; then
-    curl -fL -o piper.tar.gz https://github.com/rhasspy/piper/releases/latest/download/piper_linux_x86_64.tar.gz
-    tar -xzf piper.tar.gz
-    rm piper.tar.gz
+    curl -fL -o "$WORK_DIR/piper.tar.gz" https://github.com/rhasspy/piper/releases/latest/download/piper_linux_x86_64.tar.gz
+    tar -xzf "$WORK_DIR/piper.tar.gz" -C "$WORK_DIR"
+    cp -a "$WORK_DIR/piper/." piper/
     chmod +x piper/piper
 fi
 
@@ -62,7 +88,9 @@ fi
 
 # 6. Компиляция
 echo "[6/6] Compiling BIT..."
-g++ -std=c++17 -O2 -pthread *.cpp -o ollamatest
-chmod +x ollamatest
+g++ -std=c++17 -DCPPHTTPLIB_OPENSSL_SUPPORT -O2 -pthread *.cpp -lssl -lcrypto -o ollamatest.new
+if [ -f "ollamatest" ]; then cp -p ollamatest ollamatest.bak; fi
+chmod +x ollamatest.new
+mv -f ollamatest.new ollamatest
 
 echo "=== UPDATE COMPLETE ==="

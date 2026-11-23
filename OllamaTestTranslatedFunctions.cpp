@@ -17,10 +17,19 @@ void setup_RU() {
     // system("espeak-ng -v ru -f /tmp/say.txt");
      cout << "Используете наш сервер? (" << colors["YELLOW"] << "(true/false)" << colors["RESET"] << endl;
      cin >> first_time_settings["server_in_use"];
+     if (first_time_settings["server_in_use"] == "true") {
+         cout << "Введите адрес WebSocket сервера (например ws://192.168.20.4:8080/laptop)" << endl;
+         cin >> first_time_settings["server_address"];
+     }
 
 
-    cout << "Какой тип LLM ты используешь? (" << colors["YELLOW"] << "ollama" << colors["RESET"] << " для сервера Ollama, " << colors["YELLOW"] << "openai" << colors["RESET"] << " для Deepseek/ChatGPT/Claude и других)" << endl;
-    cin >> first_time_settings["llm_type"];
+    while (true) {
+        cout << "Какой тип LLM ты используешь? (ollama или openai)" << endl;
+        cin >> first_time_settings["llm_type"];
+        if (first_time_settings["llm_type"] == "ollama" ||
+            first_time_settings["llm_type"] == "openai") break;
+        cout << "Введи ollama или openai." << endl;
+    }
 
     if (first_time_settings["llm_type"] == "openai") {
         cout << endl << "Где мне искать твой OpenAI? (например https://api.openai.com (БЕЗ /v1/chat/completions !))" << endl;
@@ -34,13 +43,13 @@ void setup_RU() {
     }
 
     if (first_time_settings["llm_type"] == "ollama") {
-        cout << endl << "Где мне искать твой Ollama? (например 192.168.20.4:11434)" << endl;
+        cout << endl << "Где находится твой Ollama? (например http://192.168.20.4:11434)" << endl;
         cin >> first_time_settings["ollama_address"];
         cout << endl << "Какую модель LLM ты используешь в Ollama? (например qwen2.5:7b)" << endl;
         cin >> first_time_settings["ollama_model"];
     }
 
-    cout << endl << "Где мне искать твой Whisper.cpp? (например http://192.168.20.4:10300/v1/audio/transcriptions)" << endl;
+    cout << endl << "Где мне искать твой Whisper сервер? (например http://192.168.20.4:10300/v1/audio/transcriptions)" << endl;
     cin >> first_time_settings["whisper_address"];
 
     cout << "Это твой первый раз, когда ты используешь BIT? (y/n)" << endl;
@@ -61,9 +70,9 @@ void setup_RU() {
     file << "*пожалуйста, также не меняйте значения после решеток.\n";
     file << "*комментарии помечены * в начале строки, вы можете добавить туда все, что захотите\n\n";
 
-    file << "#piper_model_path_ru\n./piper/ru_RU-ruslan-medium.onnx\n\n";
-    file << "#piper_model_path_de\n./piper/de_DE-thorsten-medium.onnx\n\n";
-    file << "#piper_model_path_en\n./piper/en_US-lessac-medium.onnx\n\n";
+    file << "#piper_model_path_ru\n./piper/ru.onnx\n\n";
+    file << "#piper_model_path_de\n./piper/de.onnx\n\n";
+    file << "#piper_model_path_en\n./piper/en.onnx\n\n";
     
     for (auto &[key, value] : first_time_settings)
     {
@@ -78,7 +87,6 @@ void setup_RU() {
 
     // if(first_time_settings["language"]== "EN")
     // file << "#piper_model \n " << first_time_settings["piper_model_path_en"] << "\n\n";
-    first_time = false;
 }
 
 
@@ -99,9 +107,18 @@ void setup_DE() {
 
      cout << "Nutzen Sie unseren Server? (" << colors["YELLOW"] << "(true/false)" << colors["RESET"] << endl;
      cin >> first_time_settings["server_in_use"];
+     if (first_time_settings["server_in_use"] == "true") {
+         cout << "Bitte geben Sie die WebSocket-Adresse ein (zum Beispiel ws://192.168.20.4:8080/laptop)" << endl;
+         cin >> first_time_settings["server_address"];
+     }
 
-    cout << "Welche Art von LLM benutzt du? (" << colors["YELLOW"] << "ollama" << colors["RESET"] << " für Ollama-Server, " << colors["YELLOW"] << "openai" << colors["RESET"] << " für Deepseek/ChatGPT/Claude und andere)" << endl;
-    cin >> first_time_settings["llm_type"];
+    while (true) {
+        cout << "Welchen LLM-Typ nutzt du? (ollama oder openai)" << endl;
+        cin >> first_time_settings["llm_type"];
+        if (first_time_settings["llm_type"] == "ollama" ||
+            first_time_settings["llm_type"] == "openai") break;
+        cout << "Bitte ollama oder openai eingeben." << endl;
+    }
 
     if (first_time_settings["llm_type"] == "openai") {
         cout << endl << "Wo finde ich dein OpenAI? (zum Beispiel https://api.openai.com (OHNE /v1/chat/completions !))" << endl;
@@ -115,13 +132,13 @@ void setup_DE() {
     }
 
     if (first_time_settings["llm_type"] == "ollama") {
-        cout << endl << "Wo finde ich dein Ollama? (zum Beispiel 192.168.20.4:11434)" << endl;
+        cout << endl << "Wo ist dein Ollama-Server? (zum Beispiel http://192.168.20.4:11434)" << endl;
         cin >> first_time_settings["ollama_address"];
         cout << endl << "Welches LLM-Modell benutzt du in Ollama? (zum Beispiel qwen2.5:7b)" << endl;
         cin >> first_time_settings["ollama_model"];
     }
 
-    cout << endl << "Wo finde ich dein Whisper.cpp? (zum Beispiel http://192.168.20.4:10300/v1/audio/transcriptions)" << endl;
+    cout << endl << "Wo finde ich deinen Whisper-Server? (zum Beispiel http://192.168.20.4:10300/v1/audio/transcriptions)" << endl;
     cin >> first_time_settings["whisper_address"];
 
     cout << "Ist das dein erstes Mal, dass du BIT benutzt? (y/n)" << endl;
@@ -143,9 +160,9 @@ void setup_DE() {
     file << "*kommentare sind mit * am Anfang der Zeile markiert, du kannst dort alles hinzufügen, was du möchtest\n\n";
 
 
-    file << "#piper_model_path_ru\n./piper/ru_RU-ruslan-medium.onnx\n\n";
-    file << "#piper_model_path_de\n./piper/de_DE-thorsten-medium.onnx\n\n";
-    file << "#piper_model_path_en\n./piper/en_US-lessac-medium.onnx\n\n";
+    file << "#piper_model_path_ru\n./piper/ru.onnx\n\n";
+    file << "#piper_model_path_de\n./piper/de.onnx\n\n";
+    file << "#piper_model_path_en\n./piper/en.onnx\n\n";
      
     
     for (auto &[key, value] : first_time_settings)
@@ -162,5 +179,4 @@ void setup_DE() {
     // if(first_time_settings["language"]== "EN")
     // file << "#piper_model \n " << first_time_settings["piper_model_path_en"] << "\n\n";
    
-    first_time = false;
 }

@@ -1,0 +1,12 @@
+.env
+speaker/config.h
+settings.txt
+log.txt
+test.wav
+ollamatest
+bit
+agent-demon/bit-agent
+server/bit-server
+ollamatest.new
+ollamatest.bak
+piper/

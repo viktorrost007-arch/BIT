@@ -1,17 +1,22 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 REPO="viktorrost007-arch/BIT"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$WORK_DIR"; rm -f -- "$SCRIPT_DIR/ollamatest.new"' EXIT
 echo "=== BIT INSTALLER (LATEST RELEASE) ==="
 
 # 1. Установка зависимостей
 echo "[1/6] Installing system dependencies..."
 sudo apt-get update -y
-sudo apt-get install -y g++ curl alsa-utils espeak-ng
+sudo apt-get install -y g++ curl alsa-utils espeak-ng libssl-dev
 
 # 2. Узнаем последний релиз и качаем его
 echo "[2/6] Getting latest release version..."
-TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" -o "$WORK_DIR/release.json"
+TAG=$(grep -m1 '"tag_name"' "$WORK_DIR/release.json" | sed -E 's/.*"([^"]+)".*/\1/' || true)
 
 if [ -z "$TAG" ]; then
     echo "Error: Could not find latest release."
@@ -19,16 +24,19 @@ if [ -z "$TAG" ]; then
 fi
 
 echo "Latest release: $TAG"
-curl -fsSL "https://github.com/$REPO/archive/refs/tags/$TAG.tar.gz" -o repo.tar.gz
-tar -xzf repo.tar.gz
+curl -fsSL "https://github.com/$REPO/archive/refs/tags/$TAG.tar.gz" -o "$WORK_DIR/repo.tar.gz"
+tar -xzf "$WORK_DIR/repo.tar.gz" -C "$WORK_DIR"
 
-FOLDER="BIT-${TAG#v}"
+FOLDER="$WORK_DIR/BIT-${TAG#v}"
+if [ ! -d "$FOLDER" ]; then
+    echo "Error: Release archive folder was not found."
+    exit 1
+fi
 cp "$FOLDER"/*.cpp .
 cp "$FOLDER"/*.h .
 cp "$FOLDER"/*.json .
 if [ ! -f "settings.txt" ] && [ -f "$FOLDER/settings.txt" ]; then cp "$FOLDER/settings.txt" .; fi
 if [ ! -f "prompt.txt" ] && [ -f "$FOLDER/prompt.txt" ]; then cp "$FOLDER/prompt.txt" .; fi
-rm -rf "$FOLDER" repo.tar.gz
 
 # 3. Библиотеки C++
 echo "[3/6] Downloading C++ libraries..."
@@ -39,9 +47,9 @@ if [ ! -f "httplib.h" ]; then curl -fsSL -o httplib.h https://raw.githubusercont
 echo "[4/6] Setting up Piper TTS..."
 mkdir -p piper
 if [ ! -f "piper/piper" ]; then
-    curl -fL -o piper.tar.gz https://github.com/rhasspy/piper/releases/latest/download/piper_linux_x86_64.tar.gz
-    tar -xzf piper.tar.gz
-    rm piper.tar.gz
+    curl -fL -o "$WORK_DIR/piper.tar.gz" https://github.com/rhasspy/piper/releases/latest/download/piper_linux_x86_64.tar.gz
+    tar -xzf "$WORK_DIR/piper.tar.gz" -C "$WORK_DIR"
+    cp -a "$WORK_DIR/piper/." piper/
     chmod +x piper/piper
 fi
 
@@ -65,8 +73,9 @@ fi
 
 # 6. Компиляция
 echo "[6/6] Compiling BIT..."
-g++ -std=c++17 -O2 -pthread *.cpp -o ollamatest
-chmod +x ollamatest
+g++ -std=c++17 -DCPPHTTPLIB_OPENSSL_SUPPORT -O2 -pthread *.cpp -lssl -lcrypto -o ollamatest.new
+chmod +x ollamatest.new
+mv -f ollamatest.new ollamatest
 
 echo "=== INSTALLATION COMPLETE ($TAG) ==="
 echo "Run: ./ollamatest"

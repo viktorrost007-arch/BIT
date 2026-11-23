@@ -1,8 +1,10 @@
+#pragma once
+
 #include <iostream>
 #include <string>
 #include <cstdio>
-#include <thread>
-#include <chrono>
+#include <fstream>
+#include <map>
 #include "httplib.h"
 #include "json.hpp"
 
@@ -11,5 +13,7 @@ using json = nlohmann::json;
 
 
 
-string runTool(const string &name, const json &args);
-string executeCommand(const string &cmd);
+extern map<string, string> settings;
+
+bool readSettings();
+string executeCommand(const string& cmd);

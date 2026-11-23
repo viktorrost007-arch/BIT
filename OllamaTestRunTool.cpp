@@ -1,4 +1,5 @@
 #include "OllamaTestHeaders.h"
+#include <sys/wait.h>
 
 
 
@@ -32,10 +33,17 @@ string executeCommand(const string &cmd){
     {
         out.append(buf, n);
     }
-    pclose(p);
+    int status = pclose(p);
 
     if (out.empty())
         out = "[no output]";
+    if (status == -1) {
+        out += "\n[Error] Could not read command exit status";
+    } else if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+        out += "\n[exit code: " + to_string(WEXITSTATUS(status)) + "]";
+    } else if (WIFSIGNALED(status)) {
+        out += "\n[terminated by signal: " + to_string(WTERMSIG(status)) + "]";
+    }
     if (out.size() > 4000)
         out = out.substr(0, 4000) + "\n...(truncated)";
     return out;

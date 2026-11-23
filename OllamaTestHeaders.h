@@ -17,26 +17,20 @@
 using namespace std;
 using json = nlohmann::json;
 
-extern const string VERSION;
-
-
 extern map <string,string> settings;
 extern bool sound_enabled;
-extern bool recording;            // ← тут
-extern string greeting;      // ← тут
-extern string textgreeting;  // ← тут
-extern vector<json> history ;// ← тут
+extern bool recording;
+extern string greeting;
+extern string textgreeting;
+extern vector<json> history;
 extern json tools;
 extern string uinput;
 extern string uianswer;
 extern string syspromptfile;
 extern string sysprompt;
 extern string filepath;
-extern bool autohealing;
-extern bool first_time;
 extern string greeting2;
 extern string greeting3;
-extern string point;
 extern bool allowcommand;
 extern bool is_thinking;
 extern map <string, string> colors;
@@ -47,6 +41,7 @@ extern string piper_command;
 void reset();
 void checkfirst_time();
 void checkProperties();
+void initialise();
 void setup();
 void setup_RU();
 void setup_DE();
@@ -55,7 +50,7 @@ void update();
 
 void handleInput();
 bool checkUserInput();
-void startRec();
+bool startRec();
 void stopRec();
 void say(const string& soutnput);
 
@@ -65,17 +60,6 @@ void readSettings();
 bool SendToOllama();
 void trimHistory();
 string SendToWhisper();
-string getCmd();
 
 string runTool(const string& name, const json& args);
 string executeCommand(const string& cmd);
-
-/*
-твоя_папка_с_проектом/
-├── ollamatest
-├── settings.txt
-└── piper/                         <-- Папка с Piper
-    ├── piper                      <-- Программа
-    ├── ru_RU-ruslan-medium.onnx   <-- Сама модель (ЭТО НУЖНО УКАЗАТЬ)
-    └── ru_RU-ruslan-medium.onnx.json\
-    */
