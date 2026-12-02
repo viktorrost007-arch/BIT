@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <unistd.h>
 
+void writeWavHeader(fstream& file, uint32_t audio_size);
+
+// Внутренние данные и вспомогательные функции используются только в этом файле.
 namespace {
 httplib::ws::WebSocket* laptop_ws = nullptr;
 mutex laptop_mutex;
@@ -41,38 +44,168 @@ bool sendSpeakerAudio(httplib::ws::WebSocket& ws, const string& audio) {
 }
 
 bool containsWakeWord(string text) {
-    const vector<pair<string, string>> russian_uppercase = {
-        {"А", "а"}, {"Б", "б"}, {"В", "в"}, {"Г", "г"}, {"Д", "д"},
-        {"Е", "е"}, {"Ё", "ё"}, {"Ж", "ж"}, {"З", "з"}, {"И", "и"},
-        {"Й", "й"}, {"К", "к"}, {"Л", "л"}, {"М", "м"}, {"Н", "н"},
-        {"О", "о"}, {"П", "п"}, {"Р", "р"}, {"С", "с"}, {"Т", "т"},
-        {"У", "у"}, {"Ф", "ф"}, {"Х", "х"}, {"Ц", "ц"}, {"Ч", "ч"},
-        {"Ш", "ш"}, {"Щ", "щ"}, {"Ъ", "ъ"}, {"Ы", "ы"}, {"Ь", "ь"},
-        {"Э", "э"}, {"Ю", "ю"}, {"Я", "я"}
-    };
-
-    for (const auto& [uppercase, lowercase] : russian_uppercase) {
-        size_t position = 0;
-        while ((position = text.find(uppercase, position)) != string::npos) {
-            text.replace(position, uppercase.size(), lowercase);
-            position += lowercase.size();
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] == ',' || text[i] == '.' || text[i] == '!' ||
+            text[i] == '?' || text[i] == ':' || text[i] == ';' ||
+            text[i] == '-' || text[i] == '\n') {
+            text[i] = ' ';
         }
     }
-    transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) {
-        if (ch >= 'A' && ch <= 'Z') return static_cast<char>(ch - 'A' + 'a');
-        if (ch == ',' || ch == '.' || ch == '!' || ch == '?' ||
-            ch == ':' || ch == ';' || ch == '-' || ch == '\n') {
-            return ' ';
-        }
-        return static_cast<char>(ch);
-    });
 
     istringstream words(text);
     string word;
     while (words >> word) {
-        if (word == "бит" || word == "bit") return true;
+        if (word == "БИТ" || word == "Бит" || word == "бит" ||
+            word == "BIT" || word == "Bit" || word == "bit") {
+            return true;
+        }
     }
     return false;
+}
+
+void removeAudioFile(fstream& audio_file, string& audio_filepath,
+                     uint64_t& audio_size) {
+    if (audio_file.is_open()) audio_file.close();
+    audio_file.clear();
+    if (!audio_filepath.empty()) remove(audio_filepath.c_str());
+    audio_filepath.clear();
+    audio_size = 0;
+}
+
+bool openAudioFile(fstream& audio_file, string& audio_filepath,
+                   uint64_t& audio_size) {
+    char temp_path[] = "/tmp/bit-audio-XXXXXX";
+    int temp_file = mkstemp(temp_path);
+    if (temp_file == -1) {
+        cerr << "Can't create temporary audio file" << endl;
+        return false;
+    }
+
+    close(temp_file);
+    audio_filepath = temp_path;
+    audio_file.open(audio_filepath, ios::binary | ios::in | ios::out);
+    if (!audio_file.is_open()) {
+        cerr << "Can't open temporary audio file" << endl;
+        remove(audio_filepath.c_str());
+        audio_filepath.clear();
+        audio_file.clear();
+        return false;
+    }
+
+    writeWavHeader(audio_file, 0);
+    audio_file.seekp(44);
+    if (!audio_file) {
+        cerr << "Can't prepare temporary WAV file" << endl;
+        removeAudioFile(audio_file, audio_filepath, audio_size);
+        return false;
+    }
+    return true;
+}
+
+bool saveAudioChunk(fstream& audio_file, string& audio_filepath,
+                    uint64_t& audio_size, const string& chunk) {
+    if (!audio_file.is_open() &&
+        !openAudioFile(audio_file, audio_filepath, audio_size)) {
+        return false;
+    }
+
+    if (chunk.size() > UINT32_MAX - 36 - audio_size) {
+        cerr << "Audio recording is too large for a WAV file" << endl;
+        removeAudioFile(audio_file, audio_filepath, audio_size);
+        return false;
+    }
+
+    audio_file.write(chunk.data(), chunk.size());
+    if (!audio_file) {
+        cerr << "Can't write audio data" << endl;
+        removeAudioFile(audio_file, audio_filepath, audio_size);
+        return false;
+    }
+
+    audio_size += chunk.size();
+    return true;
+}
+
+bool finishAudioFile(fstream& audio_file, string& audio_filepath,
+                     uint64_t& audio_size) {
+    if (!audio_file.is_open() || audio_size == 0) {
+        cerr << "Received audio_end without audio data" << endl;
+        removeAudioFile(audio_file, audio_filepath, audio_size);
+        return false;
+    }
+
+    if (audio_size % 2 != 0) {
+        cerr << "Audio data must contain complete 16-bit samples" << endl;
+        removeAudioFile(audio_file, audio_filepath, audio_size);
+        return false;
+    }
+
+    writeWavHeader(audio_file, static_cast<uint32_t>(audio_size));
+    audio_file.close();
+    if (!audio_file) {
+        cerr << "Can't finish WAV file" << endl;
+        removeAudioFile(audio_file, audio_filepath, audio_size);
+        return false;
+    }
+
+    audio_size = 0;
+    return true;
+}
+
+bool isAudioEndMessage(const string& message) {
+    try {
+        json control = json::parse(message);
+        return control.is_object() &&
+               control.contains("type") &&
+               control["type"].is_string() &&
+               control["type"] == "audio_end";
+    } catch (const json::parse_error& e) {
+        cerr << "Invalid speaker message: " << e.what() << endl;
+        return false;
+    }
+}
+
+void handleSpeakerTranscription(httplib::ws::WebSocket& ws,
+                                const string& text,
+                                bool& awaiting_command) {
+    if (text.empty()) {
+        sendSpeakerStatus(ws, "error");
+        return;
+    }
+
+    if (!awaiting_command) {
+        if (containsWakeWord(text)) {
+            awaiting_command = true;
+            sendSpeakerStatus(ws, "listening");
+        } else {
+            sendSpeakerStatus(ws, "wake_not_detected");
+        }
+        return;
+    }
+
+    awaiting_command = false;
+    sendSpeakerStatus(ws, "thinking");
+
+    lock_guard<mutex> lock(history_mutex);
+    history.push_back({ {"role", "user"}, {"content", text} });
+    while (SendToOllama()) { }
+
+    if (history.empty() || !history.back().contains("role") ||
+        !history.back()["role"].is_string() ||
+        history.back()["role"] != "assistant" ||
+        !history.back().contains("content") ||
+        !history.back()["content"].is_string()) {
+        sendSpeakerStatus(ws, "error");
+        return;
+    }
+
+    string answer = history.back()["content"];
+    string audio_bytes = generateAudio(answer);
+    if (audio_bytes.empty()) {
+        sendSpeakerStatus(ws, "error");
+    } else {
+        sendSpeakerAudio(ws, audio_bytes);
+    }
 }
 }
 
@@ -172,140 +305,20 @@ bool start_websocket_server() {
         int message_type;
         while ((message_type = ws.read(msg)) != httplib::ws::Fail) {
             if (message_type == httplib::ws::Binary) {
-                if (!audio_file.is_open()) {
-                    char temp_path[] = "/tmp/bit-audio-XXXXXX";
-                    int temp_file = mkstemp(temp_path);
-                    if (temp_file == -1) {
-                        cerr << "Can't create temporary audio file" << endl;
-                        continue;
-                    }
-                    close(temp_file);
-                    audio_filepath = temp_path;
-                    audio_file.open(audio_filepath, ios::binary | ios::in | ios::out);
-                    if (!audio_file.is_open()) {
-                        cerr << "Can't open temporary audio file" << endl;
-                        remove(audio_filepath.c_str());
-                        audio_filepath.clear();
-                        continue;
-                    }
-                    writeWavHeader(audio_file, 0);
-                    audio_file.seekp(44);
-                }
-
-                if (audio_size + msg.size() > UINT32_MAX - 36) {
-                    cerr << "Audio recording is too large for a WAV file" << endl;
-                    audio_file.close();
-                    remove(audio_filepath.c_str());
-                    audio_filepath.clear();
-                    audio_size = 0;
-                    continue;
-                }
-
-                audio_file.write(msg.data(), msg.size());
-                if (!audio_file) {
-                    cerr << "Can't write audio data" << endl;
-                    audio_file.close();
-                    remove(audio_filepath.c_str());
-                    audio_filepath.clear();
-                    audio_size = 0;
-                    continue;
-                }
-                audio_size += msg.size();
+                saveAudioChunk(audio_file, audio_filepath, audio_size, msg);
                 continue;
             }
 
             if (message_type != httplib::ws::Text) continue;
-
-            bool audio_end = false;
-            try {
-                json control = json::parse(msg);
-                audio_end = control.is_object() &&
-                            control.contains("type") &&
-                            control["type"].is_string() &&
-                            control["type"] == "audio_end";
-            } catch (const json::parse_error& e) {
-                cerr << "Invalid speaker message: " << e.what() << endl;
-                continue;
-            }
-            if (!audio_end) continue;
-
-            if (!audio_file.is_open() || audio_size == 0) {
-                cerr << "Received audio_end without audio data" << endl;
-                if (audio_file.is_open()) {
-                    audio_file.close();
-                    remove(audio_filepath.c_str());
-                    audio_filepath.clear();
-                    audio_size = 0;
-                }
-                continue;
-            }
-            if (audio_size % 2 != 0) {
-                cerr << "Audio data must contain complete 16-bit samples" << endl;
-                audio_file.close();
-                remove(audio_filepath.c_str());
-                audio_filepath.clear();
-                audio_size = 0;
-                continue;
-            }
-
-            writeWavHeader(audio_file, static_cast<uint32_t>(audio_size));
-            audio_file.close();
-            if (!audio_file) {
-                cerr << "Can't finish WAV file" << endl;
-                remove(audio_filepath.c_str());
-                audio_filepath.clear();
-                audio_size = 0;
-                continue;
-            }
+            if (!isAudioEndMessage(msg)) continue;
+            if (!finishAudioFile(audio_file, audio_filepath, audio_size)) continue;
 
             string text = sendToWhisper(audio_filepath);
-            remove(audio_filepath.c_str());
-            audio_filepath.clear();
-            audio_size = 0;
-            if (text.empty()) {
-                sendSpeakerStatus(ws, "error");
-                continue;
-            }
-
-            if (!awaiting_command) {
-                if (containsWakeWord(text)) {
-                    awaiting_command = true;
-                    sendSpeakerStatus(ws, "listening");
-                } else {
-                    sendSpeakerStatus(ws, "wake_not_detected");
-                }
-                continue;
-            }
-
-            awaiting_command = false;
-            sendSpeakerStatus(ws, "thinking");
-
-            {
-                lock_guard<mutex> lock(history_mutex);
-                history.push_back({ {"role", "user"}, {"content", text} });
-                while (SendToOllama()) { }
-
-                if (history.empty() || !history.back().contains("role") ||
-                    !history.back()["role"].is_string() ||
-                    history.back()["role"] != "assistant" ||
-                    !history.back().contains("content") ||
-                    !history.back()["content"].is_string()) {
-                    sendSpeakerStatus(ws, "error");
-                    continue;
-                }
-
-                string answer = history.back()["content"];
-                string audio_bytes = generateAudio(answer);
-                if (audio_bytes.empty()) {
-                    sendSpeakerStatus(ws, "error");
-                } else {
-                    sendSpeakerAudio(ws, audio_bytes);
-                }
-            }
+            removeAudioFile(audio_file, audio_filepath, audio_size);
+            handleSpeakerTranscription(ws, text, awaiting_command);
         }
 
-        if (audio_file.is_open()) audio_file.close();
-        if (!audio_filepath.empty()) remove(audio_filepath.c_str());
+        removeAudioFile(audio_file, audio_filepath, audio_size);
     });
 
     if (!svr.listen("0.0.0.0", SERVER_PORT)) {
@@ -353,7 +366,7 @@ bool SendToOllama() {
     };
 
     httplib::Client cli(OLLAMA_HOST);
-    auto res = cli.Post("/api/chat", req.dump(), "application/json");
+    httplib::Result res = cli.Post("/api/chat", req.dump(), "application/json");
     if (!res || res->status != 200) {
         cerr << "Ollama request failed" << endl;
         if (res) cerr << res->body << endl;
@@ -379,7 +392,8 @@ bool SendToOllama() {
             return false;
         }
 
-        for (const auto& call : msg["tool_calls"]) {
+        for (size_t i = 0; i < msg["tool_calls"].size(); i++) {
+            const json& call = msg["tool_calls"][i];
             if (!call.contains("function") || !call["function"].is_object() ||
                 !call["function"].contains("name") ||
                 !call["function"]["name"].is_string() ||
@@ -407,7 +421,9 @@ bool SendToOllama() {
         }
 
         history.push_back(msg);
-        for (const auto& [name, args] : tool_calls) {
+        for (size_t i = 0; i < tool_calls.size(); i++) {
+            const string& name = tool_calls[i].first;
+            const json& args = tool_calls[i].second;
             string out = runTool(name, args);
             history.push_back({
                 {"role", "tool"},
@@ -438,7 +454,7 @@ string sendToWhisper(const string& filepath) {
     httplib::UploadFormDataItems form = {
         {"file", audio.str(), "audio.wav", "audio/wav"}
     };
-    auto res = cli.Post("/v1/audio/transcriptions", form);
+    httplib::Result res = cli.Post("/v1/audio/transcriptions", form);
     if (!res || res->status != 200) {
         cerr << "Whisper request failed";
         if (res) cerr << " (" << res->status << "): " << res->body;

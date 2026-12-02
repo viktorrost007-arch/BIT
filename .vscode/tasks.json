@@ -1,0 +1,17 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build ESP32 speaker",
+            "type": "shell",
+            "command": "arduino-cli compile --build-path build .",
+            "options": {
+                "cwd": "${workspaceFolder}/speaker"
+            },
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": "build"
+        }
+    ]
+}

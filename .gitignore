@@ -1,5 +1,6 @@
 .env
 speaker/config.h
+speaker/build/
 settings.txt
 log.txt
 test.wav

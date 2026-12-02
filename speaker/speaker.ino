@@ -6,7 +6,11 @@
 #include <math.h>
 #include <string.h>
 
+#if __has_include("config.h")
 #include "config.h"
+#else
+#include "config.example.h"
+#endif
 
 I2SClass I2S;
 WebSocketsClient webSocket;
@@ -47,7 +51,6 @@ bool speakerEnabled = false;
 bool i2sStarted = false;
 bool serverAudioStarted = false;
 bool serverAudioPlaying = false;
-bool microphoneConnected = false;
 bool LittleFSReady = false;
 uint32_t recordingStarted = 0;
 uint32_t serverWaitStarted = 0;
@@ -146,9 +149,10 @@ bool beginSpeaker(uint32_t sampleRate, uint16_t channels) {
     if (i2sStarted) I2S.end();
     I2S.setPins(PIN_I2S_BCLK, PIN_I2S_WS, PIN_SPEAKER_DATA);
 
-    i2s_slot_mode_t slotMode = channels == 1
-        ? I2S_SLOT_MODE_MONO
-        : I2S_SLOT_MODE_STEREO;
+    i2s_slot_mode_t slotMode = I2S_SLOT_MODE_STEREO;
+    if (channels == 1) {
+        slotMode = I2S_SLOT_MODE_MONO;
+    }
 
     if (!I2S.begin(I2S_MODE_STD, sampleRate,
                    I2S_DATA_BIT_WIDTH_16BIT, slotMode)) {
@@ -254,7 +258,10 @@ void playWav(File& file) {
     uint8_t audio[2048];
     uint32_t remaining = info.dataSize;
     while (remaining > 0) {
-        size_t bytesToRead = min(sizeof(audio), static_cast<size_t>(remaining));
+        size_t bytesToRead = sizeof(audio);
+        if (remaining < bytesToRead) {
+            bytesToRead = remaining;
+        }
         size_t bytesRead = file.read(audio, bytesToRead);
         if (bytesRead == 0) {
             Serial.println("Could not read WAV audio");
@@ -308,7 +315,11 @@ bool sendAudioFrame(const AudioFrame& frame) {
 }
 
 void startRecording(bool command) {
-    setState(command ? STATE_RECORDING_COMMAND : STATE_RECORDING_WAKE);
+    if (command) {
+        setState(STATE_RECORDING_COMMAND);
+    } else {
+        setState(STATE_RECORDING_WAKE);
+    }
     recordingStarted = millis();
     quietFrames = 0;
 
@@ -364,7 +375,7 @@ void handleMicrophone() {
     }
     level /= AUDIO_FRAME_SAMPLES;
 
-    if (!microphoneConnected) return;
+    if (!webSocket.isConnected()) return;
 
     if (state == STATE_WAKE_WORD || state == STATE_COMMAND) {
         savePreRoll(frame);
@@ -461,7 +472,10 @@ void handleServerAudio(const uint8_t* data, size_t length) {
         return;
     }
 
-    size_t audioBytes = min(length, static_cast<size_t>(serverAudioRemaining));
+    size_t audioBytes = length;
+    if (serverAudioRemaining < audioBytes) {
+        audioBytes = serverAudioRemaining;
+    }
     if (audioBytes > 0) {
         if (!writeSpeakerAudio(data, audioBytes)) {
             failServerAudio("Could not play server audio");
@@ -492,7 +506,6 @@ void handleWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
     if (type == WStype_CONNECTED) {
         if (!speakerEnabled) return;
         Serial.println("Connected to BIT server");
-        microphoneConnected = true;
         clearPreRoll();
         setState(STATE_WAKE_WORD);
         return;
@@ -500,7 +513,6 @@ void handleWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
 
     if (type == WStype_DISCONNECTED) {
         Serial.println("Disconnected from BIT server");
-        microphoneConnected = false;
         serverAudioStarted = false;
         serverAudioPlaying = false;
         if (!speakerEnabled) {
@@ -570,7 +582,6 @@ void turnSpeakerOff() {
 
     playSound(SOUND_POWER_OFF);
     speakerEnabled = false;
-    microphoneConnected = false;
     serverAudioStarted = false;
     serverAudioPlaying = false;
     clearPreRoll();
@@ -733,8 +744,17 @@ void loop() {
         }
 
         if (state == STATE_ERROR && millis() - errorStarted >= 1500) {
-            if (i2sStarted || beginMicrophone()) {
-                setState(webSocket.isConnected() ? STATE_WAKE_WORD : STATE_OFFLINE);
+            bool microphoneReady = i2sStarted;
+            if (!microphoneReady) {
+                microphoneReady = beginMicrophone();
+            }
+
+            if (microphoneReady) {
+                if (webSocket.isConnected()) {
+                    setState(STATE_WAKE_WORD);
+                } else {
+                    setState(STATE_OFFLINE);
+                }
             }
         }
 
