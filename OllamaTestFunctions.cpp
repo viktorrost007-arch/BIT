@@ -362,15 +362,49 @@ string getSay(const string& input) {
 
  }
 
+// helper: split text into sentences by . ! ? and newlines
+vector<string> splitSentences(const string& text) {
+    vector<string> result;
+    string current;
+    for (size_t i = 0; i < text.size(); i++) {
+        char c = text[i];
+        current += c;
+        // end of sentence: . or ! or ? followed by space/end, or newline
+        bool is_end = (c == '.' || c == '!' || c == '?' || c == '\n');
+        bool next_space = (i + 1 >= text.size() || text[i+1] == ' ' || text[i+1] == '\n');
+        if (is_end && next_space && current.size() > 1) {
+            // trim leading spaces
+            size_t start = current.find_first_not_of(" \n");
+            if (start != string::npos) {
+                string trimmed = current.substr(start);
+                if (!trimmed.empty()) result.push_back(trimmed);
+            }
+            current.clear();
+        }
+    }
+    // leftover
+    if (!current.empty()) {
+        size_t start = current.find_first_not_of(" \n");
+        if (start != string::npos) result.push_back(current.substr(start));
+    }
+    return result;
+}
+
 void say(const string& soutput){
 
     if(sound_enabled){
 
     string text_to_say = getSay(soutput);
-    if (piper_command.empty()) return; 
-    ofstream("/tmp/say.txt") << text_to_say;
-    if (system(piper_command.c_str()) != 0) {
-        cerr << "Text-to-speech failed" << endl;
+    if (piper_command.empty()) return;
+
+    // split into sentences and speak each one as ready
+    vector<string> sentences = splitSentences(text_to_say);
+    for (const string& sent : sentences) {
+        if (sent.empty()) continue;
+        ofstream("/tmp/say.txt") << sent;
+        if (system(piper_command.c_str()) != 0) {
+            cerr << "Text-to-speech failed" << endl;
+        }
     }
     } 
     
@@ -507,11 +541,30 @@ void handleInput()
 
         // cout << "BIT> \"" <<uianswer << """" << "\"\n";
         cout << colors["BLUE"] << "BIT>  " << colors["RESET"] << uianswer << endl;
-        // string speechcommand = "espeak-ng -v ru \"" + uianswer + "\"";
-        // system(speechcommand.c_str());
-        // ofstream("/tmp/say.txt") << uianswer;
-        // system("espeak-ng -v ru -f /tmp/say.txt");
-        say(uianswer);
+
+        // speak sentence by sentence, each one starts as soon as it is ready
+        if (sound_enabled)
+        {
+            string text_to_say = getSay(uianswer);
+            vector<string> sentences = splitSentences(text_to_say);
+            is_thinking = true; // allow interrupting while speaking
+            for (size_t i = 0; i < sentences.size(); i++)
+            {
+                // check if user pressed a key -> interrupt speaking
+                if (i > 0 && checkUserInput())
+                {
+                    cout << colors["RED"] << "[Interrupted by User]" << colors["RESET"] << "\n";
+                    break;
+                }
+                if (piper_command.empty()) break;
+                ofstream("/tmp/say.txt") << sentences[i];
+                if (system(piper_command.c_str()) != 0)
+                {
+                    cerr << "Text-to-speech failed" << endl;
+                }
+            }
+            is_thinking = false;
+        }
     }
 }
 
